@@ -33,7 +33,7 @@ export async function POST(request: Request) {
         prompt,
         stream: false,
       }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(process.env.OLLAMA_BASE_URL ? 4500 : 1200),
     });
 
     if (!res.ok) throw new Error(`Ollama status ${res.status}`);

@@ -14,3 +14,4 @@
 ## Next
 - [x] M4: Update `src/app/page.tsx` to render `<TakeawayGenerator>` when `screen === 'takeaway'`.
 
+- [x] M6: Automated answer-driven SVG object backdrops & Vercel-ready fallback

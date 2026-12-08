@@ -1,14 +1,37 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toPng } from 'html-to-image';
 import { SessionConfig, TalkCard } from '@/types/quiga';
+import CardBackdropSvg from '@/components/CardBackdropSvg';
 
 interface TakeawayGeneratorProps {
   config: SessionConfig;
   playedCards: TalkCard[];
   onRestart: () => void;
 }
+
+interface CardVisualState {
+  objectName: string;
+  svgInner: string;
+  palette: {
+    from: string;
+    via: string;
+    to: string;
+    accent: string;
+  };
+}
+
+const DEFAULT_VISUAL: CardVisualState = {
+  objectName: 'Spark Emblem',
+  svgInner: `<polygon points="100,20 118,82 180,100 118,118 100,180 82,118 20,100 82,82" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>`,
+  palette: {
+    from: '#4f46e5',
+    via: '#7c3aed',
+    to: '#c026d3',
+    accent: '#e0e7ff',
+  },
+};
 
 export default function TakeawayGenerator({
   config,
@@ -19,10 +42,53 @@ export default function TakeawayGenerator({
   const [quote, setQuote] = useState('');
   const [aspect, setAspect] = useState<'9:16' | '1:1'>('9:16');
   const [downloading, setDownloading] = useState(false);
+  const [visual, setVisual] = useState<CardVisualState>(DEFAULT_VISUAL);
+  const [generatingArt, setGeneratingArt] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
   const selectedCard =
     playedCards.find((c) => c.id === selectedId) || playedCards[0];
+  const selectedQuestion = selectedCard?.question || '';
+
+  const fetchVisual = useCallback(
+    async (questionText: string, memoryText: string, variant = 0) => {
+      if (!questionText) return;
+      setGeneratingArt(true);
+      try {
+        const res = await fetch('/api/card-visual', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            question: questionText,
+            quote: variant ? `${memoryText} (variation ${variant})` : memoryText,
+            group: config.group,
+            depth: config.depth,
+          }),
+        });
+        if (!res.ok) throw new Error('Visual API error');
+        const data = await res.json();
+        if (data?.svgInner && data?.palette) {
+          setVisual({
+            objectName: data.objectName || 'Topic Emblem',
+            svgInner: data.svgInner,
+            palette: data.palette,
+          });
+        }
+      } catch {
+        // Keep current visual on transient error
+      } finally {
+        setGeneratingArt(false);
+      }
+    },
+    [config.depth, config.group]
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchVisual(selectedQuestion, quote);
+    }, quote ? 900 : 0);
+    return () => clearTimeout(timer);
+  }, [selectedQuestion, quote, fetchVisual]);
 
   const handleDownload = async () => {
     if (!cardRef.current) return;
@@ -78,7 +144,9 @@ export default function TakeawayGenerator({
           <label htmlFor="takeaway-note" className="font-semibold text-stone-700">
             Group Memory (Optional)
           </label>
-          <span className="text-stone-400">{quote.length}/120</span>
+          <span className="text-stone-400">
+            {generatingArt ? `Drawing object...` : `${visual.objectName} • ${quote.length}/120`}
+          </span>
         </div>
         <input
           id="takeaway-note"
@@ -91,8 +159,8 @@ export default function TakeawayGenerator({
         />
       </div>
 
-      {/* Aspect Ratio Toggle */}
-      <div className="flex justify-center gap-2">
+      {/* Aspect Ratio & Visual Controls */}
+      <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
           onClick={() => setAspect('9:16')}
@@ -115,20 +183,38 @@ export default function TakeawayGenerator({
         >
           1:1 Square
         </button>
+        <button
+          type="button"
+          onClick={() =>
+            fetchVisual(selectedQuestion, quote, Math.floor(Math.random() * 100) + 1)
+          }
+          disabled={generatingArt}
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 hover:bg-amber-200 transition disabled:opacity-50"
+        >
+          {generatingArt ? 'Drawing...' : 'Regenerate Object'}
+        </button>
       </div>
 
       {/* Exportable Visual Card */}
       <div className="flex justify-center">
         <div
           ref={cardRef}
-          className={`${
+          style={{
+            backgroundImage: `linear-gradient(135deg, ${visual.palette.from}, ${visual.palette.via}, ${visual.palette.to})`,
+          }}
+          className={`relative overflow-hidden ${
             aspect === '9:16'
               ? 'aspect-[9/16] w-[260px]'
               : 'aspect-square w-[300px]'
-          } rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 text-white p-6 flex flex-col justify-between shadow-lg`}
+          } rounded-2xl text-white p-6 flex flex-col justify-between shadow-lg transition-all duration-300`}
         >
-          <div className="space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-indigo-100">
+          <CardBackdropSvg
+            svgInner={visual.svgInner}
+            accent={visual.palette.accent}
+          />
+
+          <div className="relative z-10 space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-white/80">
               Quiga Talk Cards+
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -141,18 +227,18 @@ export default function TakeawayGenerator({
             </div>
           </div>
 
-          <div className="space-y-3 my-auto py-3">
+          <div className="relative z-10 space-y-3 my-auto py-3">
             <p className="text-base font-bold leading-snug">
               “{selectedCard?.question}”
             </p>
             {quote.trim() && (
-              <p className="text-xs italic text-indigo-100 bg-black/20 rounded-xl p-2.5 leading-relaxed">
+              <p className="text-xs italic text-white/90 bg-black/25 rounded-xl p-2.5 leading-relaxed">
                 {quote.trim()}
               </p>
             )}
           </div>
 
-          <div className="pt-2 border-t border-white/20 flex items-center justify-between text-[10px] font-medium text-indigo-100">
+          <div className="relative z-10 pt-2 border-t border-white/20 flex items-center justify-between text-[10px] font-medium text-white/80">
             <span>{config.language}</span>
             <span>talk.quiga.io</span>
           </div>
